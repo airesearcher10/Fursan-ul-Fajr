@@ -1,15 +1,45 @@
-# فرسان الفجر — Fursan-ul-Fajr v2.0
+# فرسان الفجر — Fursan-ul-Fajr v2.1.0
 
-اردو، RTL، موبائل دوست نجی عبادات ٹریکر۔
+اردو، RTL، موبائل دوست نجی عبادات ٹریکر۔ Node.js server foundation with the existing browser-based tracker unchanged.
 
-## Deployment
-Serve the repository root as static files over HTTPS. No database, Node server or build step required. Open index.html. The service worker caches the app shell after an online visit. Installability varies by browser.
+## Run locally
+
+Requires Node.js 22 or newer. No third-party runtime dependencies.
+
+```sh
+npm ci
+npm run build
+npm test
+npm start
+```
+
+Open http://localhost:3000. The server uses the host-provided PORT environment variable when set. GET /api/health returns JSON identifying the Node.js runtime.
+
+## Hostinger deployment
+
+Use the Node.js Web App deployment type (not the PHP/HTML Git integration), connect this repository, select branch main, and retain the existing domain when possible. Recommended settings:
+
+- Framework preset: Other
+- Runtime: Node.js 22.x (or 24.x)
+- Root directory: repository root
+- Package manager: npm
+- Build command: npm run build
+- Entry file: server.js
+- Start command, if requested: npm start
+- PORT: supplied by the hosting runtime; local default 3000
+
+Auto-deployment on main requires an existing configured Node.js hosting connection. A push does not itself convert a static hosting service to Node.js. Serve over HTTPS for service-worker registration. The health endpoint must respond with JSON, not an HTML fallback.
 
 ## Features
+
 Daily prayer states, Quran and dhikr, fasting, custom habits, calendar, 7/30/90-day reports, JSON backup and CSV export. Additional modules: AlAdhan prayer times or manual schedule, foreground reminders, qada balance and daily target, Quran reading plan, ethical reflection, Ramadan tracking, and private mentoring notes.
 
-## Privacy and limitations
-Data stays in localStorage on the current browser. No cloud sync, account authentication, shared groups, mentor dashboard, background notifications or adhan playback. Prayer-time requests send city/country and calculation preferences to AlAdhan, not worship logs. Verify times with a trusted local timetable. Foreground reminders assume the device clock matches the selected city's time. JSON and CSV exports are unencrypted. Legacy v1 JSON can be imported. Spiritual merit is not calculated.
+## Privacy and migration
+
+The frontend, service worker, manifest and storage key are unchanged. Data stays in localStorage on the current browser and origin; changing domain, protocol or port changes the origin. Export a JSON backup before migration and restore on the new origin if needed. The server serves only the public app assets and a health endpoint; no worship records are transmitted to it.
+
+No cloud sync, database, account authentication, shared groups, mentor dashboard, background notifications or adhan playback yet. Prayer-time requests send city/country and calculation preferences to AlAdhan, not worship logs. Verify times with a trusted local timetable. Foreground reminders assume the device clock matches the selected city's time. JSON and CSV exports are unencrypted. Legacy v1 JSON can be imported. Spiritual merit is not calculated.
 
 ## Verification
-JavaScript syntax, legacy import, qada and Quran plan calculations, unrecorded prayer report and all nine view render functions were tested using a DOM stub. Real-browser interactions, live AlAdhan connectivity, HTTPS installation and offline behavior require deployment testing.
+
+Run npm test to check HTTP responses, app byte preservation, PWA asset MIME types, the health endpoint, HEAD handling, restricted routes, and rejected write methods. The new server and tests were exercised on Node.js 22 with local asset fixtures; production HTTP, actual mobile installation, offline behavior and Hostinger deployment require live verification.

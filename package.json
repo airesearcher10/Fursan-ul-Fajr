@@ -1,0 +1,13 @@
+{
+  "name": "fursan-ul-fajr",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Private Urdu worship tracker served by Node.js",
+  "main": "server.js",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "build": "node --check server.js && node --check sw.js",
+    "test": "node --test"
+  }
+}
