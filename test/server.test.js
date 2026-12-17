@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { once } = require('node:events');
-const { createServer } = require('../server');
+const { createServer } = require('../lib/http-server');
 
 const root = path.resolve(__dirname, '..');
 let server, base;
