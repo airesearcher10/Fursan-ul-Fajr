@@ -1,1 +1,8 @@
-const CACHE='fursan-ul-fajr-v2';const CORE=['./','./index.html','./icon.svg','./manifest.webmanifest'];self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(CORE))));self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('fursan-ul-fajr-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==self.location.origin)return;if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).then(r=>{if(r.ok){const copy=r.clone();caches.open(CACHE).then(c=>c.put('./index.html',copy)).catch(()=>{})}return r}).catch(()=>caches.match('./index.html')));return}e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request)))});
+'use strict';
+const CACHE='fursan-ul-fajr-v3';
+const ROOT=self.registration.scope;
+const paths=['index.html','icon.svg','manifest.webmanifest','privacy.html'];
+const urls=new Map(paths.map(p=>[new URL(p,ROOT).href,p]));
+self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(paths.map(p=>new URL(p,ROOT).href)))));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('fursan-ul-fajr-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+self.addEventListener('fetch',e=>{const req=e.request;if(req.method!=='GET')return;const u=new URL(req.url);if(u.origin!==self.location.origin)return;u.search='';u.hash='';const href=u.href===ROOT?new URL('index.html',ROOT).href:u.href;if(!urls.has(href))return;e.respondWith((async()=>{const c=await caches.open(CACHE);try{const response=await fetch(req);if(response.ok){try{await c.put(href,response.clone())}catch(_){}}return response}catch(err){const cached=await c.match(href);if(cached)return cached;throw err}})())});

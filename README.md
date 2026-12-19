@@ -1,4 +1,4 @@
-# فرسان الفجر — Fursan-ul-Fajr v2.1.1
+# فرسان الفجر — Fursan-ul-Fajr v2.2.0
 
 اردو، RTL، موبائل دوست نجی عبادات ٹریکر۔ Node.js server foundation with the existing browser-based tracker unchanged.
 
@@ -47,3 +47,6 @@ Run npm test to check HTTP responses, app byte preservation, PWA asset MIME type
 ## Troubleshooting a 503
 
 Check the latest deployment's build status and runtime logs first. If the startup file is wrong, set it to server.js; app.js and index.js are also valid. Do not set a fixed PORT if the hosting runtime supplies it. No generated output directory is needed. This release removes the main-module-only startup guard, so a hosting launcher can also load the entry using require(). If 503 persists, check plan resource usage and runtime errors before changing more code. Restart only this app first, because stopping all hosting processes also affects other websites.
+
+## Android and Google Play preparation
+See [release checklist](docs/PLAY_STORE.md). Android project at android/ uses the same committed web assets in an offline-first local WebView. Its records are separate from the website; transfer with JSON backup. The public privacy policy is at /privacy.html. Build workflow produces an unsigned release AAB and debug APK; final release signing and device testing are mandatory before upload.

@@ -1,0 +1,28 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createServer } = require('../lib/http-server');
+const { once } = require('node:events');
+const root=path.resolve(__dirname,'..');
+test('existing browser record key, native export bridge and privacy link remain available',()=>{
+ const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+ assert.match(html,/const KEY='fursan-al-ibadah-v1'/);
+ assert.match(html,/FursanAndroid\.beginExport/);
+ assert.match(html,/FursanAndroid\.openImport/);
+ assert.match(html,/fursanImportFinish/);
+ assert.match(html,/href="\.\/privacy\.html"/);
+ new Function(html.split('<script>')[1].split('</script>')[0]);
+});
+test('public privacy policy is served and source files remain private',async()=>{
+ const server=createServer(root);server.listen(0,'127.0.0.1');await once(server,'listening');
+ try{const base='http://127.0.0.1:'+server.address().port;const r=await fetch(base+'/privacy.html');assert.equal(r.status,200);assert.match(await r.text(),/رازداری کی پالیسی/);assert.equal((await fetch(base+'/android/app/build.gradle')).status,404)}
+ finally{await new Promise(resolve=>server.close(resolve))}
+});
+test('Android configuration targets 36 without additional sensitive permissions',()=>{
+ const gradle=fs.readFileSync(path.join(root,'android/app/build.gradle'),'utf8');
+ const manifest=fs.readFileSync(path.join(root,'android/app/src/main/AndroidManifest.xml'),'utf8');
+ assert.match(gradle,/targetSdk 36/);assert.match(gradle,/compileSdk 36/);assert.match(manifest,/android:allowBackup="false"/);
+ assert.deepEqual([...manifest.matchAll(/<uses-permission android:name="([^"]+)"/g)].map(m=>m[1]),['android.permission.INTERNET']);
+});

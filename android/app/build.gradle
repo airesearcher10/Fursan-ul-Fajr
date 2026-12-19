@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' }
+
+def signingValues = ['FURSAN_KEYSTORE','FURSAN_STORE_PASSWORD','FURSAN_KEY_ALIAS','FURSAN_KEY_PASSWORD'].collectEntries { [(it): System.getenv(it)] }
+def hasSigning = signingValues.values().every { it != null && !it.isEmpty() }
+android {
+    namespace 'pk.fursanulfajr.app'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'pk.fursanulfajr.app'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '2.2.0'
+    }
+    signingConfigs {
+        if (hasSigning) {
+            release {
+                storeFile file(signingValues.FURSAN_KEYSTORE)
+                storePassword signingValues.FURSAN_STORE_PASSWORD
+                keyAlias signingValues.FURSAN_KEY_ALIAS
+                keyPassword signingValues.FURSAN_KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasSigning) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets { main { assets.srcDir layout.buildDirectory.dir('generated/fursanAssets') } }
+}
+def syncWebAssets = tasks.register('syncWebAssets', Sync) {
+    from(rootProject.projectDir.parentFile) {
+        include 'index.html', 'icon.svg', 'manifest.webmanifest', 'privacy.html', 'sw.js'
+    }
+    into layout.buildDirectory.dir('generated/fursanAssets')
+}
+tasks.named('preBuild').configure { dependsOn syncWebAssets }
+dependencies { implementation 'androidx.webkit:webkit:1.14.0' }
