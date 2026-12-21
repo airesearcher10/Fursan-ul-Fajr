@@ -30,7 +30,7 @@ const evaluate = async (expression, method='Runtime.evaluate', extra={}) => {
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     const timer = setTimeout(() => { ws.close(); reject(Error('renderer timed out')); }, 3500);
     const end = (f,v) => { clearTimeout(timer); ws.close(); f(v); };
-    ws.onopen = () => ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}}));
+    ws.onopen = () => ws.send(JSON.stringify({id:1,method,params:method === 'Runtime.evaluate' ? {expression,returnByValue:true,awaitPromise:true} : extra}));
     ws.onerror = () => end(reject,Error('renderer socket failed'));
     ws.onmessage = (event) => {
       const response = JSON.parse(event.data);
