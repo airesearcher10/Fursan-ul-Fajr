@@ -1,0 +1,42 @@
+name: Android 16 device smoke (disposable)
+on:
+  push:
+    branches: [qa/android-device-smoke-57c2bb7]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android16:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-test-apk
+          run-id: 50714443462
+          github-token: ${{ github.token }}
+          path: qa/input
+      - name: Enable hardware virtualization for the disposable Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the exact debug APK; test offline resume and Back
+        uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: node qa/android-device-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: fursan-android16-genuine-screenshots
+          path: qa/evidence/
+          if-no-files-found: error
