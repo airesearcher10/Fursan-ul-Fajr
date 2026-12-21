@@ -10,7 +10,7 @@
 </head>
 <body>
 <header><div class="wrap"><div class="brand"><img class="logo" src="./icon.svg" alt=""><div><h1>فرسان الفجر</h1><p>عبادات کی تنظیم اور ذاتی محاسبہ</p></div></div><span class="private">ذاتی و نجی ریکارڈ</span></div></header>
-<div class="wrap"><nav id="nav" aria-label="مرکزی مینیو"></nav><main id="app"></main><footer>یہ ذاتی تنظیم کا ذریعہ ہے، عبادت کی قبولیت یا روحانی مقام کا پیمانہ نہیں۔ <a href="./privacy.html">رازداری کی پالیسی</a></footer></div>
+<div class="wrap"><nav id="nav" aria-label="مرکزی مینیو"></nav><div id="record-status" role="status" class="small"></div><main id="app"></main><footer>یہ ذاتی تنظیم کا ذریعہ ہے، عبادت کی قبولیت یا روحانی مقام کا پیمانہ نہیں۔ <a href="./privacy.html">رازداری کی پالیسی</a></footer></div>
 <div id="notice" role="status" hidden></div><input type="file" id="restore" accept=".json,application/json" hidden>
 <script>
 'use strict';
@@ -51,11 +51,69 @@ function clean(raw){
  return a
 }
 let data=initial(),storageError=false,selected=dateKey(),tab='today',period=7,month=selected.slice(0,7),timer,fetching=false,reminded=new Set();
-try{const r=localStorage.getItem(KEY);if(r)data=clean(JSON.parse(r))}catch(e){storageError=true}
+const recordChannel=createRecordChannel(window.FursanRecords);
+let nativeRecoveryRequired=false, replacingRecords=false, persistGeneration=0, saveSequence=0;
+
+function createRecordChannel(bridge){
+ if(!bridge)return null;
+ const pending=new Map();let seq=0;
+ bridge.onmessage=event=>{
+  try{const reply=JSON.parse(event.data),p=pending.get(reply.id);if(p){clearTimeout(p.timer);pending.delete(reply.id);p.resolve(reply)}}
+  catch(_){}
+ };
+ return(op,value)=>new Promise((resolve,reject)=>{
+  const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error('record response timeout'))},12000);
+  pending.set(id,{resolve,timer});
+  try{bridge.postMessage(JSON.stringify({id,op,value}))}
+  catch(e){clearTimeout(timer);pending.delete(id);reject(e)}
+ });
+}
+function setRecordStatus(message){$('#record-status').textContent=message}
+async function loadRecords(){
+ try{
+  if(!recordChannel){const raw=localStorage.getItem(KEY);if(raw)data=clean(JSON.parse(raw));return}
+  const saved=await recordChannel('read');
+  if(saved.status==='ok'){data=clean(JSON.parse(saved.value));return}
+  if(saved.status!=='missing')throw Error('native records unavailable');
+  const legacy=localStorage.getItem(KEY);
+  if(legacy){
+   data=clean(JSON.parse(legacy));
+   // Keep the old copy until Android confirms that the new file is durable.
+   if(await save()){try{localStorage.removeItem(KEY)}catch(_){}}
+  }
+ }catch(e){
+  storageError=true;
+  if(recordChannel){nativeRecoveryRequired=true;setRecordStatus('محفوظ ریکارڈ پڑھا نہیں جا سکا؛ پرانا ریکارڈ تبدیل نہیں کیا گیا۔')}
+ }
+}
 function get(k=selected){return data.days[k]||blank()}
 function edit(){return data.days[selected]||(data.days[selected]=blank())}
 function toast(s){const t=$('#notice');t.textContent=s;t.hidden=false;clearTimeout(timer);timer=setTimeout(()=>t.hidden=true,4500)}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(data));storageError=false;return true}catch(e){storageError=true;toast('مستقل ذخیرہ دستیاب نہیں؛ بیک اپ محفوظ کریں۔');return false}}
+async function save(allowReplace=false){
+ if(!recordChannel){
+  try{localStorage.setItem(KEY,JSON.stringify(data));storageError=false;return true}
+  catch(e){storageError=true;toast('مستقل ذخیرہ دستیاب نہیں؛ بیک اپ محفوظ کریں۔');return false}
+ }
+ if(nativeRecoveryRequired&&!allowReplace){storageError=true;return false}
+ const sequence=++saveSequence;
+ setRecordStatus('ریکارڈ محفوظ ہو رہا ہے…');
+ try{
+  const result=await recordChannel('save',JSON.stringify(data));
+  if(result.status!=='ok')throw Error('native save not confirmed');
+  if(sequence===saveSequence){storageError=false;nativeRecoveryRequired=false;setRecordStatus('ریکارڈ ڈیوائس پر محفوظ ہے۔')}
+  return true;
+ }catch(e){
+  if(sequence===saveSequence){storageError=true;setRecordStatus('ریکارڈ محفوظ ہونے کی تصدیق نہیں ہوئی؛ بیک اپ محفوظ کر لیں۔')}
+  return false;
+ }
+}
+async function replaceRecords(next){
+ if(replacingRecords)return false;
+ replacingRecords=true;persistGeneration++;
+ const previous=data;data=next;
+ try{if(await save(true)){render();return true}data=previous;render();return false}
+ finally{replacingRecords=false}
+}
 function options(items,v){return items.map(([id,label])=>'<option value="'+esc(id)+'" '+(String(v)===String(id)?'selected':'')+'>'+esc(label)+'</option>').join('')}
 function stat(n,label){return '<div class="stat"><b>'+esc(n)+'</b><small>'+esc(label)+'</small></div>'}
 function meter(n,total){return '<div class="meter"><i style="width:'+Math.min(100,Math.max(0,total?100*n/total:0))+'%"></i></div>'}
@@ -83,16 +141,25 @@ function setDate(k){if(todayOrPast(k)){selected=k;month=k.slice(0,7);render()}}
 function download(name,text,type){if(window.FursanAndroid){try{if(!window.FursanAndroid.beginExport(name,type))throw Error('export busy');for(let i=0;i<text.length;){let end=Math.min(i+16000,text.length);if(end<text.length&&/[\uD800-\uDBFF]/.test(text[end-1]))end--;if(!window.FursanAndroid.appendExport(text.slice(i,end)))throw Error('export limit');i=end}window.FursanAndroid.finishExport();return}catch(e){try{window.FursanAndroid.cancelExport()}catch(_){}toast('فائل محفوظ نہیں ہو سکی۔ دوبارہ کوشش کریں۔');return}}const u=URL.createObjectURL(new Blob([text],{type})),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)}
 function csvCell(x){let s=String(x??'');if(/^\s*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}
 function csv(){const names=Object.fromEntries(S),fast=Object.fromEntries(F),hab=[...H,...data.custom.map(x=>[x.id,x.name])],rows=[['تاریخ',...allP.map(x=>x[1]),'تلاوت صفحات','ذکر','روزہ',...keys.map(p=>'سابقہ قضا '+Object.fromEntries(P)[p]),...hab.map(x=>x[1]),'نوٹ','محاسبہ','تربیتی نوٹ']];for(const k of Object.keys(data.days).sort()){const d=get(k);rows.push([k,...allP.map(([p])=>names[d.prayers[p]||'']),d.quran,d.dhikr,fast[d.fast||''],...keys.map(p=>d.qadaPaid[p]||0),...hab.map(([id])=>d.habits[id]?'ہاں':''),d.note,d.reflection,d.circleNote])}download('fursan-ul-fajr-'+dateKey()+'.csv','\uFEFF'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8')}
-async function fetchTimes(){if(fetching)return;const city=$('#city').value.trim(),method=Number($('#method').value),school=Number($('#school').value);if(!city){toast('شہر اور ملک درج کریں۔');return}const parts=city.split(',').map(x=>x.trim());if(parts.length<2||!parts[0]||!parts[1]){toast('شہر، ملک کی صورت میں لکھیں۔');return}fetching=true;data.extensions.times.city=city;data.extensions.times.method=method;data.extensions.times.school=school;render();try{const day=dateKey(),[y,m,d]=day.split('-'),query=new URLSearchParams({city:parts[0],country:parts.slice(1).join(', '),method:String(method),school:String(school)}),controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);let res;try{res=await fetch('https://api.aladhan.com/v1/timingsByCity/'+d+'-'+m+'-'+y+'?'+query,{signal:controller.signal})}finally{clearTimeout(timeout)}if(!res.ok)throw Error('http');const json=await res.json(),t=json?.data?.timings,vals={};if(!t)throw Error('missing');for(const p of keys){const v=String(t[p[0].toUpperCase()+p.slice(1)]||'').slice(0,5);if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))throw Error('invalid');vals[p]=v}data.extensions.times={...data.extensions.times,date:day,values:vals,source:'AlAdhan — '+city+'؛ '+str(json.data.meta?.timezone,80)};save();toast('اوقات حاصل ہو گئے؛ مقامی جدول سے تصدیق کریں۔')}catch(e){toast('اوقات حاصل نہیں ہوئے؛ شہر/ملک، انٹرنیٹ یا دستی اندراج استعمال کریں۔')}finally{fetching=false;render()}}
+async function fetchTimes(){if(fetching)return;const generation=persistGeneration;const city=$('#city').value.trim(),method=Number($('#method').value),school=Number($('#school').value);if(!city){toast('شہر اور ملک درج کریں۔');return}const parts=city.split(',').map(x=>x.trim());if(parts.length<2||!parts[0]||!parts[1]){toast('شہر، ملک کی صورت میں لکھیں۔');return}fetching=true;data.extensions.times.city=city;data.extensions.times.method=method;data.extensions.times.school=school;render();try{const day=dateKey(),[y,m,d]=day.split('-'),query=new URLSearchParams({city:parts[0],country:parts.slice(1).join(', '),method:String(method),school:String(school)}),controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);let res;try{res=await fetch('https://api.aladhan.com/v1/timingsByCity/'+d+'-'+m+'-'+y+'?'+query,{signal:controller.signal})}finally{clearTimeout(timeout)}if(!res.ok)throw Error('http');const json=await res.json(),t=json?.data?.timings,vals={};if(!t)throw Error('missing');for(const p of keys){const v=String(t[p[0].toUpperCase()+p.slice(1)]||'').slice(0,5);if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))throw Error('invalid');vals[p]=v}if(generation!==persistGeneration)return;data.extensions.times={...data.extensions.times,date:day,values:vals,source:'AlAdhan — '+city+'؛ '+str(json.data.meta?.timezone,80)};if(await save())toast('اوقات حاصل ہو گئے؛ مقامی جدول سے تصدیق کریں۔')}catch(e){toast('اوقات حاصل نہیں ہوئے؛ شہر/ملک، انٹرنیٹ یا دستی اندراج استعمال کریں۔')}finally{fetching=false;render()}}
 function checkReminder(){const t=data.extensions.times,now=new Date(),time=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');if(!t.remind||t.date!==dateKey())return;for(const [p,n] of P){const id=t.date+'-'+p;if(t.values[p]===time&&!reminded.has(id)){reminded.add(id);toast(n+' کی نماز کا مقررہ وقت ہو گیا ہے۔')}}}
-function handleClick(e){const b=e.target.closest('button');if(!b||b.disabled)return;if(b.dataset.tab){tab=b.dataset.tab;if(tab==='calendar')month=selected.slice(0,7);render();window.scrollTo(0,0);return}if(b.dataset.date){tab='today';setDate(b.dataset.date);return}if(b.dataset.period){period=Number(b.dataset.period);render();return}if(b.dataset.adjust){const k=b.dataset.adjust;edit()[k]=N(get()[k]+Number(b.dataset.step));save();render();return}if(b.dataset.toggle){const h=data.custom.find(x=>x.id===b.dataset.toggle);if(h){h.active=!h.active;save();render()}return}switch(b.dataset.action){case'prev':setDate(shift(selected,-1));break;case'next':setDate(shift(selected,1));break;case'today':setDate(dateKey());break;case'month-prev':case'month-next':{const d=dateObj(month+'-01');d.setMonth(d.getMonth()+(b.dataset.action==='month-prev'?-1:1));if(dateKey(d).slice(0,7)<=dateKey().slice(0,7)){month=dateKey(d).slice(0,7);render()}break}case'fetch-times':fetchTimes();break;case'manual-times':{const values={};for(const x of document.querySelectorAll('[data-time]'))if(x.value)values[x.dataset.time]=x.value;const t=data.extensions.times;t.city=$('#city').value.trim().slice(0,100);t.method=Number($('#method').value);t.school=Number($('#school').value);t.values=values;t.date=dateKey();t.source='دستی اندراج — مقامی وقت';save();render();toast('آج کے اوقات محفوظ ہو گئے۔');break}case'backup':download('fursan-ul-fajr-'+dateKey()+'.json',JSON.stringify(data,null,2),'application/json');break;case'csv':csv();break;case'restore':if(window.FursanAndroid)window.FursanAndroid.openImport();else $('#restore').click();break;case'reset':if(confirm('کیا تمام ذاتی ریکارڈ اور ترتیبات حذف کر دیں؟ پہلے بیک اپ بنائیں۔')){data=initial();save();render()}break}}
-function handleChange(e){const t=e.target,d=t.dataset,ext=data.extensions;if(t.id==='day'){setDate(t.value);return}if(d.prayer){if(t.value)edit().prayers[d.prayer]=t.value;else delete edit().prayers[d.prayer]}else if(d.habit){if(t.checked)edit().habits[d.habit]=true;else delete edit().habits[d.habit]}else if('fast'in d)edit().fast=t.value;else if(d.counter)edit()[d.counter]=N(t.value);else if(d.goal)data.goals[d.goal]=Math.max(1,N(t.value,d.goal==='quran'?1000:1000000));else if(d.opening)ext.qada.opening[d.opening]=N(t.value);else if(d.paid)edit().qadaPaid[d.paid]=N(t.value,10000);else if(t.id==='qada-start'){if(todayOrPast(t.value))ext.qada.start=t.value}else if(t.id==='qada-daily')ext.qada.daily=Math.max(1,N(t.value,1000));else if(t.id==='quran-start'){if(validDate(t.value))ext.quran.start=t.value}else if(t.id==='quran-total')ext.quran.total=Math.max(1,N(t.value,100000));else if(t.id==='quran-duration')ext.quran.duration=Math.max(1,N(t.value,3650));else if(t.id==='ramadan-start')ext.ramadan.start=validDate(t.value)?t.value:'';else if(t.id==='ramadan-days')ext.ramadan.days=Number(t.value)===29?29:30;else if(t.id==='circle-name')ext.circle.name=str(t.value,80);else if(t.id==='circle-goal')ext.circle.goal=str(t.value,300);else if(t.id==='remind')ext.times.remind=t.checked;else if(t.id==='city'||t.id==='method'||t.id==='school'||d.time)return;else return;save();render()}
-function handleInput(e){const k=e.target.dataset.note;if(['note','reflection','circleNote'].includes(k)){edit()[k]=str(e.target.value);save()}}
-function handleSubmit(e){if(e.target.id!=='habitform')return;e.preventDefault();const name=String(new FormData(e.target).get('habit')||'').trim().slice(0,80);if(!name||data.custom.some(x=>x.name===name)||data.custom.length>=100){toast('درست اور نیا نام درج کریں (زیادہ سے زیادہ 100 اعمال)۔');return}data.custom.push({id:'c_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,9),name,active:true});save();render()}
-async function restore(e){const f=e.target.files[0];e.target.value='';if(!f)return;try{if(f.size>20*1024*1024)throw Error('large');const a=clean(JSON.parse(await f.text()));if(confirm('موجودہ ریکارڈ کو بیک اپ کے ریکارڈ سے بدل دیں؟')){data=a;save();render();toast('بیک اپ بحال ہو گیا۔')}}catch(err){toast('درست JSON بیک اپ منتخب کریں۔')}}
-window.fursanImportChunks=[];window.fursanImportStart=()=>{window.fursanImportChunks=[]};window.fursanImportPart=s=>window.fursanImportChunks.push(s);window.fursanImportFinish=()=>{try{const b=atob(window.fursanImportChunks.join('')),bytes=Uint8Array.from(b,c=>c.charCodeAt(0));const a=clean(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));if(confirm('موجودہ ریکارڈ کو بیک اپ کے ریکارڈ سے بدل دیں؟')){data=a;if(save()){render();toast('بیک اپ بحال ہو گیا۔')}else render()}}catch(e){toast('درست JSON بیک اپ منتخب کریں۔')}finally{window.fursanImportChunks=[]}};
-document.addEventListener('click',handleClick);document.addEventListener('change',handleChange);document.addEventListener('input',handleInput);document.addEventListener('submit',handleSubmit);$('#restore').addEventListener('change',restore);
-render();setInterval(checkReminder,15000);
+async function handleClick(e){if(replacingRecords)return;const b=e.target.closest('button');if(!b||b.disabled)return;if(b.dataset.tab){tab=b.dataset.tab;if(tab==='calendar')month=selected.slice(0,7);render();window.scrollTo(0,0);return}if(b.dataset.date){tab='today';setDate(b.dataset.date);return}if(b.dataset.period){period=Number(b.dataset.period);render();return}if(b.dataset.adjust){const k=b.dataset.adjust;edit()[k]=N(get()[k]+Number(b.dataset.step));save();render();return}if(b.dataset.toggle){const h=data.custom.find(x=>x.id===b.dataset.toggle);if(h){h.active=!h.active;save();render()}return}switch(b.dataset.action){case'prev':setDate(shift(selected,-1));break;case'next':setDate(shift(selected,1));break;case'today':setDate(dateKey());break;case'month-prev':case'month-next':{const d=dateObj(month+'-01');d.setMonth(d.getMonth()+(b.dataset.action==='month-prev'?-1:1));if(dateKey(d).slice(0,7)<=dateKey().slice(0,7)){month=dateKey(d).slice(0,7);render()}break}case'fetch-times':fetchTimes();break;case'manual-times':{const values={};for(const x of document.querySelectorAll('[data-time]'))if(x.value)values[x.dataset.time]=x.value;const t=data.extensions.times;t.city=$('#city').value.trim().slice(0,100);t.method=Number($('#method').value);t.school=Number($('#school').value);t.values=values;t.date=dateKey();t.source='دستی اندراج — مقامی وقت';if(await save())toast('آج کے اوقات محفوظ ہو گئے۔');render();break}case'backup':download('fursan-ul-fajr-'+dateKey()+'.json',JSON.stringify(data,null,2),'application/json');break;case'csv':csv();break;case'restore':if(window.FursanAndroid)window.FursanAndroid.openImport();else $('#restore').click();break;case'reset':if(confirm('کیا تمام ذاتی ریکارڈ اور ترتیبات حذف کر دیں؟ پہلے بیک اپ بنائیں۔')){if(await replaceRecords(initial())){
+ if(recordChannel){try{localStorage.removeItem(KEY)}catch(_){toast('نیا ریکارڈ خالی ہے؛ پرانا مقامی ذخیرہ صاف کرنے کے لیے App data صاف کریں۔');break}}
+ toast('مقامی ریکارڈ حذف ہو گیا۔')
+ }}break}}
+function handleChange(e){if(replacingRecords)return;const t=e.target,d=t.dataset,ext=data.extensions;if(t.id==='day'){setDate(t.value);return}if(d.prayer){if(t.value)edit().prayers[d.prayer]=t.value;else delete edit().prayers[d.prayer]}else if(d.habit){if(t.checked)edit().habits[d.habit]=true;else delete edit().habits[d.habit]}else if('fast'in d)edit().fast=t.value;else if(d.counter)edit()[d.counter]=N(t.value);else if(d.goal)data.goals[d.goal]=Math.max(1,N(t.value,d.goal==='quran'?1000:1000000));else if(d.opening)ext.qada.opening[d.opening]=N(t.value);else if(d.paid)edit().qadaPaid[d.paid]=N(t.value,10000);else if(t.id==='qada-start'){if(todayOrPast(t.value))ext.qada.start=t.value}else if(t.id==='qada-daily')ext.qada.daily=Math.max(1,N(t.value,1000));else if(t.id==='quran-start'){if(validDate(t.value))ext.quran.start=t.value}else if(t.id==='quran-total')ext.quran.total=Math.max(1,N(t.value,100000));else if(t.id==='quran-duration')ext.quran.duration=Math.max(1,N(t.value,3650));else if(t.id==='ramadan-start')ext.ramadan.start=validDate(t.value)?t.value:'';else if(t.id==='ramadan-days')ext.ramadan.days=Number(t.value)===29?29:30;else if(t.id==='circle-name')ext.circle.name=str(t.value,80);else if(t.id==='circle-goal')ext.circle.goal=str(t.value,300);else if(t.id==='remind')ext.times.remind=t.checked;else if(t.id==='city'||t.id==='method'||t.id==='school'||d.time)return;else return;save();render()}
+function handleInput(e){if(replacingRecords)return;const k=e.target.dataset.note;if(['note','reflection','circleNote'].includes(k)){edit()[k]=str(e.target.value);save()}}
+function handleSubmit(e){if(e.target.id!=='habitform')return;e.preventDefault();if(replacingRecords)return;const name=String(new FormData(e.target).get('habit')||'').trim().slice(0,80);if(!name||data.custom.some(x=>x.name===name)||data.custom.length>=100){toast('درست اور نیا نام درج کریں (زیادہ سے زیادہ 100 اعمال)۔');return}data.custom.push({id:'c_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,9),name,active:true});save();render()}
+async function restore(e){const f=e.target.files[0];e.target.value='';if(!f)return;try{if(f.size>20*1024*1024)throw Error('large');const a=clean(JSON.parse(await f.text()));if(confirm('موجودہ ریکارڈ کو بیک اپ کے ریکارڈ سے بدل دیں؟')&&await replaceRecords(a))toast('بیک اپ بحال ہو گیا۔')}catch(err){toast('درست JSON بیک اپ منتخب کریں۔')}}
+window.fursanImportChunks=[];window.fursanImportStart=()=>{window.fursanImportChunks=[]};window.fursanImportPart=s=>window.fursanImportChunks.push(s);window.fursanImportFinish=async()=>{try{const b=atob(window.fursanImportChunks.join('')),bytes=Uint8Array.from(b,c=>c.charCodeAt(0));const a=clean(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));if(confirm('موجودہ ریکارڈ کو بیک اپ کے ریکارڈ سے بدل دیں؟')&&await replaceRecords(a))toast('بیک اپ بحال ہو گیا۔')}catch(e){toast('درست JSON بیک اپ منتخب کریں۔')}finally{window.fursanImportChunks=[]}};
+const recordsReady=(async()=>{
+ $('#app').textContent='مقامی ریکارڈ کھول رہے ہیں…';
+ await loadRecords();
+ document.addEventListener('click',handleClick);document.addEventListener('change',handleChange);document.addEventListener('input',handleInput);document.addEventListener('submit',handleSubmit);$('#restore').addEventListener('change',restore);
+ render();
+ if(window.FursanAndroid&&!recordChannel)setRecordStatus('مستقل Android ذخیرے کے لیے Android System WebView تازہ کریں۔');
+ setInterval(checkReminder,15000);
+})();
 if(!window.FursanAndroid&&'serviceWorker'in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
 </script>
 </body>

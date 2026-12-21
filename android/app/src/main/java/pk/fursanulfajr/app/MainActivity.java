@@ -17,16 +17,23 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.util.AtomicFile;
 import android.util.Base64;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.webkit.WebViewAssetLoader;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
 
 public final class MainActivity extends ComponentActivity {
@@ -34,6 +41,8 @@ public final class MainActivity extends ComponentActivity {
     private static final String HOME = "https://" + HOST + "/assets/index.html";
     private static final int EXPORT = 101, IMPORT = 102, MAX = 20 * 1024 * 1024;
     private WebView web;
+    private AtomicFile recordFile;
+    private final java.util.concurrent.ExecutorService recordIo = java.util.concurrent.Executors.newSingleThreadExecutor();
     // Only intercept Back while the local WebView has history; the activity
     // dispatcher hands root Back to Android, including predictive gestures.
     private final OnBackPressedCallback webBack = new OnBackPressedCallback(false) {
@@ -88,6 +97,24 @@ public final class MainActivity extends ComponentActivity {
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder().addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
         web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new LocalFiles(), "FursanAndroid");
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            recordFile = new AtomicFile(new File(getNoBackupFilesDir(), "worship-record-v1.json"));
+            WebViewCompat.addWebMessageListener(web, "FursanRecords",
+                    Collections.singleton("https://" + HOST),
+                    (view, message, origin, isMainFrame, reply) -> {
+                        if (!isMainFrame || !"https".equals(origin.getScheme()) ||
+                                !HOST.equals(origin.getHost()) || origin.getPort() != -1) return;
+                        final String input = message.getData();
+                        // Account for the envelope and JSON string escaping as well as payload.
+                        if (input == null || input.length() > 2 * MAX + 1024) return;
+                        recordIo.execute(() -> {
+                            final String answer = handleRecordMessage(input);
+                            runOnUiThread(() -> {
+                                if (web == view && !isFinishing()) reply.postMessage(answer);
+                            });
+                        });
+                    });
+        }
         web.setWebViewClient(new WebViewClient() {
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                 webBack.setEnabled(view.canGoBack());
@@ -115,6 +142,64 @@ public final class MainActivity extends ComponentActivity {
             }
         });
         web.loadUrl(HOME);
+    }
+
+    private static void validateRecord(String value) throws Exception {
+        JSONObject data = new JSONObject(value);
+        if (data.optInt("version", -1) != 1 || data.optJSONObject("days") == null)
+            throw new IllegalArgumentException("record schema");
+    }
+
+    private String handleRecordMessage(String input) {
+        JSONObject reply = new JSONObject();
+        try {
+            JSONObject request = new JSONObject(input);
+            reply.put("id", request.getLong("id"));
+            switch (request.getString("op")) {
+                case "read":
+                    try {
+                        if (recordFile.getBaseFile().length() > MAX) throw new IllegalArgumentException("record size");
+                        byte[] bytes = recordFile.readFully();
+                        if (bytes.length > MAX) throw new IllegalArgumentException("record size");
+                        String value = new String(bytes, StandardCharsets.UTF_8);
+                        validateRecord(value);
+                        reply.put("status", "ok").put("value", value);
+                    } catch (FileNotFoundException e) {
+                        File base = recordFile.getBaseFile();
+                        if (!base.getParentFile().isDirectory() || base.exists() ||
+                                new File(base.getPath() + ".bak").exists()) throw e;
+                        reply.put("status", "missing");
+                    }
+                    break;
+                case "save":
+                    String value = request.getString("value");
+                    byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+                    if (bytes.length > MAX) throw new IllegalArgumentException("record size");
+                    validateRecord(value);
+                    FileOutputStream out = null;
+                    try {
+                        out = recordFile.startWrite();
+                        out.write(bytes);
+                        out.getFD().sync();
+                        recordFile.finishWrite(out);
+                        out = null;
+                    } catch (Exception e) {
+                        if (out != null) recordFile.failWrite(out);
+                        throw e;
+                    }
+                    // AtomicFile logs some file-system errors rather than throwing.
+                    // Only acknowledge when the completed file contains these bytes.
+                    if (!Arrays.equals(bytes, recordFile.readFully()))
+                        throw new IllegalStateException("record commit");
+                    reply.put("status", "ok");
+                    break;
+                default:
+                    reply.put("status", "error");
+            }
+        } catch (Exception e) {
+            try { reply.put("status", "error"); } catch (Exception ignored) {}
+        }
+        return reply.toString();
     }
 
     private static boolean local(Uri u) {
@@ -202,6 +287,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onDestroy() {
+        recordIo.shutdown();
         io.shutdownNow();
         if(web!=null){web.removeJavascriptInterface("FursanAndroid");web.destroy();web=null;}
         clearExport(); super.onDestroy();
