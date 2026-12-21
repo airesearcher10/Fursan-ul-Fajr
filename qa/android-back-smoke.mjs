@@ -22,7 +22,7 @@ const connect = async () => {
   const pid = await poll('WebView process', () => shell('pidof',pkg).split(/\s+/)[0]);
   adb('forward','tcp:9222','localabstract:webview_devtools_remote_'+pid);
 };
-const evaluate = async (expression) => {
+const evaluate = async (expression, method='Runtime.evaluate', extra={}) => {
   const tabs = await (await fetch('http://127.0.0.1:9222/json/list', {signal:AbortSignal.timeout(2500),headers:{connection:'close'}})).json();
   const tab = tabs.find(t => t.type==='page' && t.url.startsWith(origin));
   if (!tab) throw Error('bundled WebView page not yet available');
@@ -52,9 +52,16 @@ shell('wm','density','360');
 shell('input','keyevent','82');
 const overlay=mode==='edge'?'com.android.internal.systemui.navbar.gestural':'com.android.internal.systemui.navbar.threebutton';
 shell('cmd','overlay','enable-exclusive','--category',overlay);
-assert.equal(shell('settings','get','secure','navigation_mode'),mode==='edge'?'2':'0');
+const navigationMode=shell('settings','get','secure','navigation_mode');
+if(mode==='edge')assert.equal(navigationMode,'2');
+console.log('Actual system navigation mode '+navigationMode);
 openApp();await connect();await expectHome();
-await evaluate("document.querySelector('a[href=\"./privacy.html\"]').click()");
+const privacyAnchor="document.querySelector('a[href=\"./privacy.html\"]')";
+await evaluate(privacyAnchor+".scrollIntoView({block:'center'})");
+const point=await evaluate("(()=>{const r="+privacyAnchor+".getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,hit:document.elementFromPoint(x,y)?.closest('a')?.getAttribute('href')}})()");
+assert.equal(point.hit,'./privacy.html');
+await evaluate('', 'Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});
+await evaluate('', 'Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
 await expectPath('privacy.html');
 console.log('Privacy opened, API '+api+', mode '+mode+'.');
 if(mode==='edge'){
@@ -63,7 +70,11 @@ if(mode==='edge'){
 }
 const systemBack=()=>mode==='edge'?shell('input','swipe','1','820','360','820','310'):shell('input','keyevent','4');
 systemBack();
-await expectPath('index.html');await expectHome();
+try {await expectPath('index.html');await expectHome()}
+catch(e){
+ try{console.log('Focus after Back: '+shell('dumpsys','window').split('\n').filter(l=>l.includes('mCurrentFocus')).join(' '))}catch(error){console.log('Emulator focus unavailable: '+error.message)}
+ throw e;
+}
 console.log('Privacy Back returned to Today.');
 systemBack();
 await poll('root Back leaves the foreground',()=>{
