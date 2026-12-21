@@ -46,9 +46,10 @@ const openApp = () => shell('am','start','-W','-n',component);
 const expectHome = () => poll('Today view',async()=>await evaluate("!!document.querySelector('[data-prayer=fajr]')"));
 mkdirSync(evidence, {recursive:true});
 assert.equal(shell('getprop','ro.build.version.sdk'),'36');
-adb('root');
-adb('wait-for-device');
-assert.equal(shell('id','-u'),'0');
+await poll('disposable emulator rooted and responsive',()=>{
+ try { if(shell('id','-u')==='0')return true; adb('root'); } catch (_) {}
+ return false;
+});
 adb('install','-r','qa/input/app-debug.apk');
 shell('wm','size','1080x1920');
 shell('wm','density','360');
