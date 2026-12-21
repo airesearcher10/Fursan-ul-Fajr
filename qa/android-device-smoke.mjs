@@ -69,6 +69,11 @@ await connect();
 await expectHome();
 const webViewOnlineHint = await evaluate('navigator.onLine');
 assert.equal(await evaluate("(()=>{const el=document.querySelector('[data-prayer=fajr]');el.value='jamaat';el.dispatchEvent(new Event('change',{bubbles:true}));return document.querySelector('[data-prayer=fajr]').value})()"),'jamaat');
+assert.equal(await evaluate("JSON.parse(localStorage.getItem('fursan-al-ibadah-v1')).days[document.querySelector('#day').value].prayers.fajr"),'jamaat');
+// The separate immediate-kill run measured abrupt termination before
+// WebView's asynchronous disk flush. Test an ordinary Home/close first.
+shell('input','keyevent','3');
+await wait(6500);
 shell('am','force-stop',pkg);
 await poll('app process closed', () => {try{shell('pidof',pkg);return false;}catch{return true;}});
 openApp();
@@ -78,6 +83,8 @@ assert.equal(await evaluate("document.querySelector('[data-prayer=fajr]').value"
 snap('01-today');
 assert.equal(await evaluate("(()=>{document.querySelector('[data-tab=report]').click();return !!document.querySelector('[data-period]')})()"),true);
 snap('02-report');
+await evaluate("document.querySelector('[data-tab=today]').click()");
+await expectHome();
 assert.equal(await evaluate("(()=>{document.querySelector('a[href=\"./privacy.html\"]').click();return true})()"),true);
 await expectPath('privacy.html');
 try { shell('cmd','overlay','enable-exclusive','--category','com.android.internal.systemui.navbar.gestural'); } catch {}
@@ -95,6 +102,6 @@ await poll('Android root Back returned focus away from the app',()=>{
   const focus = shell('dumpsys','window').split('\n').find(l=>l.includes('mCurrentFocus'));
   return Boolean(focus && !focus.includes(pkg) && !focus.includes('=null'));
 });
-const result={api:36,airplaneMode:true,guestIPv4AndIPv6EgressBlocked:true,webViewOnlineHint,coldLaunch:true,syntheticSaveAndRestart:true,privacyBack:true,rootBack:true,backInput:gesture?'edge swipe, with short cancel check':'KEYCODE_BACK; gesture overlay unavailable',apkSourceRun:50714443462};
+const result={api:36,airplaneMode:true,guestIPv4AndIPv6EgressBlocked:true,webViewOnlineHint,coldLaunch:true,syntheticSaveAndRestartAfterHome:true,immediateForceStopNotCovered:true,privacyBack:true,rootBack:true,backInput:gesture?'edge swipe, with short cancel check':'KEYCODE_BACK; gesture overlay unavailable',apkSourceRun:50714443462};
 writeFileSync(evidence+'/smoke-result.json', JSON.stringify(result,null,2)+'\n');
 console.log(JSON.stringify(result));
