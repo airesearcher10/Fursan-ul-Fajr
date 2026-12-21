@@ -42,7 +42,7 @@ const evaluate = async (expression, method='Runtime.evaluate', extra={}) => {
   });
 };
 const expectPath = name => poll(name, async()=>await evaluate('location.pathname')==='/assets/'+name);
-const openApp = () => shell('am','start','-W','-n',component);
+const openApp = () => shell('am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-f','0x10200000','-n',component);
 const expectHome = () => poll('Today view',async()=>await evaluate("!!document.querySelector('[data-prayer=fajr]')"));
 const mode=process.argv[2], api=process.argv[3];
 assert.equal(shell('getprop','ro.build.version.sdk'),api);
@@ -55,7 +55,7 @@ shell('cmd','overlay','enable-exclusive','--category',overlay);
 const navigationMode=shell('settings','get','secure','navigation_mode');
 if(mode==='edge')assert.equal(navigationMode,'2');
 console.log('Actual system navigation mode '+navigationMode);
-openApp();await connect();await expectHome();
+shell('input','keyevent','3');await wait(1000);openApp();await connect();await expectHome();
 const privacyAnchor="document.querySelector('a[href=\"./privacy.html\"]')";
 await evaluate(privacyAnchor+".scrollIntoView({block:'center'})");
 const point=await evaluate("(()=>{const r="+privacyAnchor+".getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,ratio:devicePixelRatio,hit:document.elementFromPoint(x,y)?.closest('a')?.getAttribute('href')}})()");
@@ -83,8 +83,15 @@ catch(e){
  throw e;
 }
 console.log('Privacy Back returned to Today.');
-systemBack();
+const resumed=()=>shell('dumpsys','activity','activities').split('\n').filter(l=>/topResumedActivity|mResumedActivity/.test(l)).join(' ').trim();
+await wait(1000);
+console.log('Activity before root Back: '+resumed());
+if(mode==='edge') shell('input','swipe','1078','820','720','820','310'); else systemBack();
+await wait(1600);
+console.log('Activity after root Back: '+resumed());
 await poll('root Back leaves the foreground',()=>{
+ const current=resumed();
+ if(current && !/=null$/.test(current) && !current.includes(pkg)) return true;
  const focus=shell('dumpsys','window').split('\n').find(l=>l.includes('mCurrentFocus'));
  return Boolean(focus&&!focus.includes(pkg)&&!/=null/.test(focus));
 });
