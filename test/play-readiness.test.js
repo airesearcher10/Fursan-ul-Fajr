@@ -40,3 +40,12 @@ test('Android Back uses the lifecycle-aware dispatcher and only consumes WebView
  assert.match(activity,/setEnabled\(false\);\s*getOnBackPressedDispatcher\(\)\.onBackPressed\(\);/);
  assert.doesNotMatch(activity,/public void onBackPressed\(|registerOnBackInvokedCallback/);
 });
+test('Android 8.0 uses the base theme without the API 27 navigation attribute',()=>{
+ const res=path.join(root,'android/app/src/main/res');
+ const base=fs.readFileSync(path.join(res,'values/styles.xml'),'utf8');
+ const themed=fs.readFileSync(path.join(res,'values-v27/styles.xml'),'utf8');
+ assert.doesNotMatch(base,/android:windowLightNavigationBar/);
+ assert.match(base,/name="AppTheme" parent="AppThemeBase"/);
+ assert.match(themed,/name="AppTheme" parent="AppThemeBase"/);
+ assert.match(themed,/name="android:windowLightNavigationBar">true/);
+});
