@@ -46,6 +46,12 @@ const openApp = () => shell('am','start','-W','-n',component);
 const expectHome = () => poll('Today view',async()=>await evaluate("!!document.querySelector('[data-prayer=fajr]')"));
 mkdirSync(evidence, {recursive:true});
 assert.equal(shell('getprop','ro.build.version.sdk'),'36');
+// This is a disposable Google APIs emulator. Radios can be off while the
+// virtual Ethernet stays connected. Block guest egress but keep loopback
+// and adb's host-side WebView inspection usable.
+adb('root');
+adb('wait-for-device');
+assert.equal(shell('id','-u'),'0');
 adb('install','-r','qa/input/app-debug.apk');
 shell('wm','size','1080x1920');
 shell('wm','density','360');
@@ -54,10 +60,14 @@ shell('svc','wifi','disable');
 shell('svc','data','disable');
 shell('cmd','connectivity','airplane-mode','enable');
 assert.equal(shell('settings','get','global','airplane_mode_on'),'1');
+for (const table of ['iptables','ip6tables']) {
+  shell(table,'-w','-I','OUTPUT','1','!','-o','lo','-j','REJECT');
+  shell(table,'-w','-C','OUTPUT','!','-o','lo','-j','REJECT');
+}
 openApp();
 await connect();
 await expectHome();
-assert.equal(await evaluate('navigator.onLine'),false);
+const webViewOnlineHint = await evaluate('navigator.onLine');
 assert.equal(await evaluate("(()=>{const el=document.querySelector('[data-prayer=fajr]');el.value='jamaat';el.dispatchEvent(new Event('change',{bubbles:true}));return document.querySelector('[data-prayer=fajr]').value})()"),'jamaat');
 shell('am','force-stop',pkg);
 await poll('app process closed', () => {try{shell('pidof',pkg);return false;}catch{return true;}});
@@ -85,6 +95,6 @@ await poll('Android root Back returned focus away from the app',()=>{
   const focus = shell('dumpsys','window').split('\n').find(l=>l.includes('mCurrentFocus'));
   return Boolean(focus && !focus.includes(pkg) && !focus.includes('=null'));
 });
-const result={api:36,airplaneMode:true,coldLaunch:true,syntheticSaveAndRestart:true,privacyBack:true,rootBack:true,backInput:gesture?'edge swipe, with short cancel check':'KEYCODE_BACK; gesture overlay unavailable',apkSourceRun:50714443462};
+const result={api:36,airplaneMode:true,guestIPv4AndIPv6EgressBlocked:true,webViewOnlineHint,coldLaunch:true,syntheticSaveAndRestart:true,privacyBack:true,rootBack:true,backInput:gesture?'edge swipe, with short cancel check':'KEYCODE_BACK; gesture overlay unavailable',apkSourceRun:50714443462};
 writeFileSync(evidence+'/smoke-result.json', JSON.stringify(result,null,2)+'\n');
 console.log(JSON.stringify(result));
