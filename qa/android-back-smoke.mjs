@@ -1,0 +1,73 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
+import assert from 'node:assert/strict';
+
+const pkg = 'pk.fursanulfajr.app';
+const component = pkg + '/.MainActivity';
+const origin = 'https://appassets.androidplatform.net/assets/';
+const evidence = 'qa/evidence';
+const adb = (...args) => execFileSync('adb', args, {timeout: 20000, maxBuffer: 15*1024*1024});
+const shell = (...args) => adb('shell', ...args).toString('utf8').trim();
+const poll = async (label, check) => {
+  let recent;
+  for (let i=0;i<30;i++) {
+    try { const value = await check(); if(value) return value; } catch (e) { recent=e; }
+    await wait(1000);
+  }
+  throw Error(label + ' not reached' + (recent ? ': ' + recent.message : ''));
+};
+const snap = (name) => writeFileSync(evidence + '/' + name + '.png', adb('exec-out','screencap','-p'));
+const connect = async () => {
+  const pid = await poll('WebView process', () => shell('pidof',pkg).split(/\s+/)[0]);
+  adb('forward','tcp:9222','localabstract:webview_devtools_remote_'+pid);
+};
+const evaluate = async (expression) => {
+  const tabs = await (await fetch('http://127.0.0.1:9222/json/list', {signal:AbortSignal.timeout(2500),headers:{connection:'close'}})).json();
+  const tab = tabs.find(t => t.type==='page' && t.url.startsWith(origin));
+  if (!tab) throw Error('bundled WebView page not yet available');
+  return await new Promise((resolve,reject) => {
+    const ws = new WebSocket(tab.webSocketDebuggerUrl);
+    const timer = setTimeout(() => { ws.close(); reject(Error('renderer timed out')); }, 3500);
+    const end = (f,v) => { clearTimeout(timer); ws.close(); f(v); };
+    ws.onopen = () => ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}}));
+    ws.onerror = () => end(reject,Error('renderer socket failed'));
+    ws.onmessage = (event) => {
+      const response = JSON.parse(event.data);
+      if(response.id!==1) return;
+      const r=response.result;
+      if(response.error || r?.exceptionDetails) end(reject,Error('renderer assertion failed'));
+      else end(resolve,r?.result?.value);
+    };
+  });
+};
+const expectPath = name => poll(name, async()=>await evaluate('location.pathname')==='/assets/'+name);
+const openApp = () => shell('am','start','-W','-n',component);
+const expectHome = () => poll('Today view',async()=>await evaluate("!!document.querySelector('[data-prayer=fajr]')"));
+const mode=process.argv[2], api=process.argv[3];
+assert.equal(shell('getprop','ro.build.version.sdk'),api);
+adb('install','-r','qa/input/app-debug.apk');
+shell('wm','size','1080x1920');
+shell('wm','density','360');
+shell('input','keyevent','82');
+const overlay=mode==='edge'?'com.android.internal.systemui.navbar.gestural':'com.android.internal.systemui.navbar.threebutton';
+shell('cmd','overlay','enable-exclusive','--category',overlay);
+assert.equal(shell('settings','get','secure','navigation_mode'),mode==='edge'?'2':'0');
+openApp();await connect();await expectHome();
+await evaluate("document.querySelector('a[href=\"./privacy.html\"]').click()");
+await expectPath('privacy.html');
+console.log('Privacy opened, API '+api+', mode '+mode+'.');
+if(mode==='edge'){
+ shell('input','swipe','1','820','23','820','450');
+ assert.equal(await evaluate('location.pathname'),'/assets/privacy.html','short cancelled gesture should leave privacy open');
+}
+const systemBack=()=>mode==='edge'?shell('input','swipe','1','820','360','820','310'):shell('input','keyevent','4');
+systemBack();
+await expectPath('index.html');await expectHome();
+console.log('Privacy Back returned to Today.');
+systemBack();
+await poll('root Back leaves the foreground',()=>{
+ const focus=shell('dumpsys','window').split('\n').find(l=>l.includes('mCurrentFocus'));
+ return Boolean(focus&&!focus.includes(pkg)&&!/=null/.test(focus));
+});
+console.log('Root Back returned to the system, API '+api+', mode '+mode+'.');
