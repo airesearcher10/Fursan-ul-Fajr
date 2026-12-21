@@ -1,6 +1,5 @@
 package pk.fursanulfajr.app;
 
-import android.app.Activity;
 import android.os.Bundle;
 import android.os.Build;
 import android.content.Intent;
@@ -19,6 +18,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.util.Base64;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import androidx.webkit.WebViewAssetLoader;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
@@ -28,11 +29,23 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends ComponentActivity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String HOME = "https://" + HOST + "/assets/index.html";
     private static final int EXPORT = 101, IMPORT = 102, MAX = 20 * 1024 * 1024;
     private WebView web;
+    // Only intercept Back while the local WebView has history; the activity
+    // dispatcher hands root Back to Android, including predictive gestures.
+    private final OnBackPressedCallback webBack = new OnBackPressedCallback(false) {
+        @Override public void handleOnBackPressed() {
+            if (web != null && web.canGoBack()) {
+                web.goBack();
+            } else {
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+            }
+        }
+    };
     private final Object lock = new Object();
     private StringBuilder exportBuffer;
     private String exportName, exportMime;
@@ -59,9 +72,7 @@ public final class MainActivity extends Activity {
                 WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
             root.requestApplyInsets();
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
-        }
+        getOnBackPressedDispatcher().addCallback(this, webBack);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -78,6 +89,12 @@ public final class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new LocalFiles(), "FursanAndroid");
         web.setWebViewClient(new WebViewClient() {
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                webBack.setEnabled(view.canGoBack());
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                webBack.setEnabled(view.canGoBack());
+            }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 if (local(u)) {
@@ -110,8 +127,6 @@ public final class MainActivity extends Activity {
         return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden", Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
     }
 
-    private void goBack() { if (web != null && web.canGoBack()) web.goBack(); else finish(); }
-    @Override public void onBackPressed() { goBack(); }
     private void message(String text) { runOnUiThread(() -> { if (!isFinishing()) Toast.makeText(this,text,Toast.LENGTH_LONG).show(); }); }
     private void clearExport() { synchronized(lock) { exportBuffer=null; exportName=null; exportMime=null; busy=false; } }
 

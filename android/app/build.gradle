@@ -38,4 +38,7 @@ def syncWebAssets = tasks.register('syncWebAssets', Sync) {
     into layout.buildDirectory.dir('generated/fursanAssets')
 }
 tasks.named('preBuild').configure { dependsOn syncWebAssets }
-dependencies { implementation 'androidx.webkit:webkit:1.14.0' }
+dependencies {
+    implementation 'androidx.activity:activity:1.12.2'
+    implementation 'androidx.webkit:webkit:1.14.0'
+}

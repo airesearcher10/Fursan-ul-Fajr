@@ -26,3 +26,17 @@ test('Android configuration targets 36 without additional sensitive permissions'
  assert.match(gradle,/targetSdk 36/);assert.match(gradle,/compileSdk 36/);assert.match(manifest,/android:allowBackup="false"/);
  assert.deepEqual([...manifest.matchAll(/<uses-permission android:name="([^"]+)"/g)].map(m=>m[1]),['android.permission.INTERNET']);
 });
+test('Android Back uses the lifecycle-aware dispatcher and only consumes WebView history',()=>{
+ const gradle=fs.readFileSync(path.join(root,'android/app/build.gradle'),'utf8');
+ const manifest=fs.readFileSync(path.join(root,'android/app/src/main/AndroidManifest.xml'),'utf8');
+ const activity=fs.readFileSync(path.join(root,'android/app/src/main/java/pk/fursanulfajr/app/MainActivity.java'),'utf8');
+ assert.match(gradle,/implementation 'androidx\.activity:activity:[^']+'/);
+ assert.match(manifest,/android:enableOnBackInvokedCallback="true"/);
+ assert.match(activity,/extends ComponentActivity/);
+ assert.match(activity,/new OnBackPressedCallback\(false\)/);
+ assert.match(activity,/getOnBackPressedDispatcher\(\)\.addCallback\(this, webBack\)/);
+ assert.match(activity,/doUpdateVisitedHistory[\s\S]*?webBack\.setEnabled\(view\.canGoBack\(\)\)/);
+ assert.match(activity,/if \(web != null && web\.canGoBack\(\)\)\s*\{\s*web\.goBack\(\);/);
+ assert.match(activity,/setEnabled\(false\);\s*getOnBackPressedDispatcher\(\)\.onBackPressed\(\);/);
+ assert.doesNotMatch(activity,/public void onBackPressed\(|registerOnBackInvokedCallback/);
+});
