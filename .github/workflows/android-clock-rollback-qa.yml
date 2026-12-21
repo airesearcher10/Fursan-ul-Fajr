@@ -1,0 +1,135 @@
+name: Android clock rollback smoke
+on:
+  push:
+    branches: [qa/android-clock-rollback-12fd15f]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-test-apk
+          run-id: 50763106558
+          github-token: ${{ github.token }}
+          path: qa/input
+      - name: Enable emulator virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare synthetic test for disposable emulator
+        run: |
+          cat > qa/clock.mjs <<'SCRIPT'
+          import { execFileSync } from 'node:child_process';
+          import { mkdirSync, writeFileSync } from 'node:fs';
+          import { setTimeout as wait } from 'node:timers/promises';
+          import assert from 'node:assert/strict';
+          
+          const pkg = 'pk.fursanulfajr.app';
+          const component = pkg + '/.MainActivity';
+          const origin = 'https://appassets.androidplatform.net/assets/';
+          const evidence = 'qa/evidence';
+          const adb = (...args) => execFileSync('adb', args, {timeout: 20000, maxBuffer: 15*1024*1024});
+          const shell = (...args) => adb('shell', ...args).toString('utf8').trim();
+          const poll = async (label, check) => {
+            let recent;
+            for (let i=0;i<30;i++) {
+              try { const value = await check(); if(value) return value; } catch (e) { recent=e; }
+              await wait(1000);
+            }
+            throw Error(label + ' not reached' + (recent ? ': ' + recent.message : ''));
+          };
+          const snap = (name) => writeFileSync(evidence + '/' + name + '.png', adb('exec-out','screencap','-p'));
+          const connect = async () => {
+            const pid = await poll('WebView process', () => shell('pidof',pkg).split(/\s+/)[0]);
+            adb('forward','tcp:9222','localabstract:webview_devtools_remote_'+pid);
+          };
+          const evaluate = async (expression) => {
+            const tabs = await (await fetch('http://127.0.0.1:9222/json/list', {signal:AbortSignal.timeout(2500),headers:{connection:'close'}})).json();
+            const tab = tabs.find(t => t.type==='page' && t.url.startsWith(origin));
+            if (!tab) throw Error('bundled WebView page not yet available');
+            return await new Promise((resolve,reject) => {
+              const ws = new WebSocket(tab.webSocketDebuggerUrl);
+              const timer = setTimeout(() => { ws.close(); reject(Error('renderer timed out')); }, 3500);
+              const end = (f,v) => { clearTimeout(timer); ws.close(); f(v); };
+              ws.onopen = () => ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}}));
+              ws.onerror = () => end(reject,Error('renderer socket failed'));
+              ws.onmessage = (event) => {
+                const response = JSON.parse(event.data);
+                if(response.id!==1) return;
+                const r=response.result;
+                if(response.error || r?.exceptionDetails) end(reject,Error('renderer assertion failed'));
+                else end(resolve,r?.result?.value);
+              };
+            });
+          };
+          const expectPath = name => poll(name, async()=>await evaluate('location.pathname')==='/assets/'+name);
+          const openApp = () => shell('am','start','-W','-n',component);
+          const expectHome = () => poll('Today view',async()=>await evaluate("!!document.querySelector('[data-prayer=fajr]')"));
+          assert.equal(shell('getprop','ro.build.version.sdk'),'36');
+          await poll('rooted disposable emulator',()=>{try{if(shell('id','-u')==='0')return true;adb('root')}catch{}return false});
+          adb('install','-r','qa/input/app-debug.apk');
+          shell('input','keyevent','82');
+          shell('settings','put','global','auto_time','0');
+          shell('settings','put','global','auto_time_zone','0');
+          shell('cmd','alarm','set-timezone','Etc/UTC');
+          shell('svc','wifi','disable');shell('svc','data','disable');
+          shell('cmd','connectivity','airplane-mode','enable');
+          const older='2026-12-20', newer='2026-12-21';
+          function setClock(day){
+           const [year,month,date]=day.split('-');
+           try{shell('date','-u',month+date+'1200'+year+'.00')}catch{}
+           if(shell('date','-u','+%F')!==day) shell('date','-u','-s',day+'T12:00:00');
+           assert.equal(shell('date','-u','+%F'),day);
+          }
+          const nativeFile='no_backup/worship-record-v1.json';
+          const disk=()=>JSON.parse(shell('run-as',pkg,'cat',nativeFile));
+          const dayField=()=>evaluate("document.querySelector('#day').value");
+          const reopen=async day=>{
+           shell('am','force-stop',pkg);
+           setClock(day);
+           openApp();await connect();await expectHome();
+           assert.equal(await dayField(),day);
+          };
+          const prayer=(p,value)=>evaluate("(()=>{const e=document.querySelector('[data-prayer="+p+"]');e.value="+JSON.stringify(value)+";e.dispatchEvent(new Event('change',{bubbles:true}));return document.querySelector('[data-prayer="+p+"]').value})()");
+          const fixture={version:1,days:{[older]:{prayers:{fajr:'onTime'}},[newer]:{prayers:{fajr:'jamaat'},note:'آزمائشی محفوظ'}},extensions:{qada:{start:newer,opening:{fajr:4},daily:2}}};
+          const encoded=Buffer.from(JSON.stringify(fixture),'utf8').toString('base64');
+          const importFixture=()=>evaluate("(async()=>{const ask=window.confirm;window.confirm=()=>true;try{window.fursanImportStart();window.fursanImportPart("+JSON.stringify(encoded)+");await window.fursanImportFinish();return document.querySelector('#record-status').textContent}finally{window.confirm=ask}})()");
+          const verifySaved=()=>{const s=disk();assert.equal(s.days[newer].note,'آزمائشی محفوظ');assert.equal(s.days[newer].prayers.fajr,'jamaat');assert.equal(s.extensions.qada.start,newer);return s};
+          await reopen(newer);
+          assert.match(await importFixture(),/ڈیوائس پر محفوظ/);
+          verifySaved();
+          await reopen(older);
+          assert.equal(await evaluate("document.querySelector('[data-prayer=fajr]').value"),'onTime');
+          assert.equal(await evaluate("(()=>{const e=document.querySelector('#day');e.value="+JSON.stringify(newer)+";e.dispatchEvent(new Event('change',{bubbles:true}));return selected})()"),older);
+          assert.equal(await prayer('dhuhr','onTime'),'onTime');
+          await poll('durable older edit',()=>verifySaved().days[older].prayers.dhuhr==='onTime');
+          await reopen(newer);
+          assert.equal(await evaluate("document.querySelector('[data-prayer=fajr]').value"),'jamaat');
+          verifySaved();
+          await reopen(older);
+          assert.match(await importFixture(),/ڈیوائس پر محفوظ/);
+          verifySaved();
+          assert.equal(await prayer('asr','onTime'),'onTime');
+          await poll('durable edit after restore',()=>verifySaved().days[older].prayers.asr==='onTime');
+          await reopen(newer);
+          assert.equal(await evaluate("document.querySelector('[data-prayer=fajr]').value"),'jamaat');
+          verifySaved();
+          console.log('PASS API 36: exact APK clock rollback, cold relaunch, older durable writes, preserved qada date, future selection blocked, and native JSON restore.');
+          SCRIPT
+      - name: Test clock rollback in exact candidate APK
+        uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: node qa/clock.mjs
