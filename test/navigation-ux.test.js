@@ -9,11 +9,19 @@ const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const key='fursan-al-ibadah-v1';
 const today='2026-12-23', yesterday='2026-12-22';
 
-async function boot(){
- const handlers={};
- const store=new Map([[key,JSON.stringify({version:1,days:{[today]:{prayers:{fajr:'jamaat'},quran:2}}})]]);
+async function boot({native=false}={}){
+ const handlers={},pending=[];
+ const seed=JSON.stringify({version:1,days:{[today]:{prayers:{fajr:'jamaat'},quran:2}}});
+ const store=new Map(native?[]:[[key,seed]]);
+ let nativeBytes=native?seed:null;
+ const bridge=native?{postMessage(message){
+  const {id,op,value}=JSON.parse(message);
+  if(op==='read'){bridge.onmessage({data:JSON.stringify({id,status:'ok',value:nativeBytes})});return}
+  assert.equal(op,'save');pending.push({id,value});
+ }}:undefined;
  const body={id:'body',dataset:{}};
  const doc={activeElement:body};
+ const details=[];doc.querySelectorAll=s=>s==='.prayer-entry[open]'?details.filter(x=>x.open):[];
  const caches={'#nav':'','#app':''};
  const nodes=new Map();
  for(const root of ['#nav','#app']){
@@ -25,20 +33,25 @@ async function boot(){
    const n={addEventListener(){}};nodes.set(s,n);return n;
   }
   const a=s.match(/^#(nav|app) \[data-(tab|action)="([\w-]+)"\]$/);
-  const isDay=s==='#day';
-  const parent=isDay?'#app':a?'#'+a[1]:null;
+  const isDay=s==='#day',summary=s.match(/^#pr-([a-z]+)$/);
+  const parent=isDay||summary?'#app':a?'#'+a[1]:null;
   if(!parent)return null;
-  const target=isDay?'id="day"':'data-'+a[2]+'="'+a[3]+'"';
-  const tag=(caches[parent].match(/<(?:button|input)[^>]*>/g)||[]).find(mark=>mark.includes(target));
+  const target=isDay?'id="day"':summary?'id="pr-'+summary[1]+'"':'data-'+a[2]+'="'+a[3]+'"';
+  const tag=(caches[parent].match(/<(?:button|input|summary)[^>]*>/g)||[]).find(mark=>mark.includes(target));
   if(!tag)return null;
-  const node={id:isDay?'day':'',dataset:isDay?{}:{[a[2]]:a[3]},disabled:/\sdisabled(?:\s|>)/.test(tag),focus(){doc.activeElement=this},closest(){return this}};
+  const node={id:isDay?'day':summary?'pr-'+summary[1]:'',dataset:isDay||summary?{}:{[a[2]]:a[3]},disabled:/\sdisabled(?:\s|>)/.test(tag),focus(){doc.activeElement=this},closest(){return this}};
   return node;
  };
  doc.addEventListener=(event,fn)=>{handlers[event]=fn};
  class Clock extends Date{constructor(...args){super(...(args.length?args:[today+'T12:00:00']))}}
- const ctx=vm.createContext({Date:Clock,window:{scrollTo(){}},document:doc,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},navigator:{},setTimeout(){return 1},clearTimeout(){},setInterval(){}});
+ const ctx=vm.createContext({Date:Clock,window:{scrollTo(){},...(native?{FursanRecords:bridge,FursanAndroid:{}}:{})},document:doc,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},navigator:{},setTimeout(){return 1},clearTimeout(){},setInterval(){}});
  vm.runInContext(script,ctx); await vm.runInContext('recordsReady',ctx);
  return {doc,store,view:()=>caches['#app'],nav:()=>caches['#nav'],
+  nativeBytes:()=>nativeBytes,pending,toast:()=>doc.querySelector('#notice').textContent,
+  finishSave:status=>{assert(pending.length);const {id,value}=pending.shift();if(status==='ok')nativeBytes=value;bridge.onmessage({data:JSON.stringify({id,status})})},
+  choose:(p,status)=>{const node={dataset:{prayerChoice:p,prayerStatus:status},closest(){return this}};return handlers.click({target:node})},
+  makeDetails:p=>{const item={open:true,matches(){return this.open},querySelector(){return doc.querySelector('#pr-'+p)}};details.push(item);return item;},
+  toggle:opened=>handlers.toggle({target:opened}),escape:opened=>handlers.keydown({key:'Escape',target:{closest:()=>opened},preventDefault(){}}),
   click:async s=>{const node=doc.querySelector(s);assert(node,'Missing control: '+s);node.focus();await handlers.click({target:node});},
   selected:()=>vm.runInContext('selected',ctx),prayer:p=>vm.runInContext('prayer('+JSON.stringify(p)+',Object.fromEntries(allP)['+JSON.stringify(p)+'],get())',ctx)};
 }
@@ -89,4 +102,53 @@ test('Daily controls are distinctively named in Urdu, without changing the data 
  const witr=app.prayer('witr');
  assert.doesNotMatch(witr,/(?:value|data-prayer-status)="jamaat"/);
  assert.equal(JSON.parse(app.store.get(key)).days[today].prayers.fajr,'jamaat');
+});
+
+test('Opening one prayer closes another, Escape closes choices, and disclosure itself saves nothing',async()=>{
+ const app=await boot(),before=app.store.get(key);
+ assert.equal((app.view().match(/<details class="prayer-entry" name="prayer-entry">/g)||[]).length,6);
+ assert.doesNotMatch(app.view(),/<details class="prayer-entry"[^>]*\sopen[\s>]/);
+ const first=app.makeDetails('fajr'),second=app.makeDetails('dhuhr');
+ app.toggle(second);
+ assert.equal(first.open,false);assert.equal(second.open,true);
+ app.escape(second);
+ assert.equal(second.open,false);assert.equal(app.doc.activeElement.id,'pr-dhuhr');
+ assert.equal(app.store.get(key),before);
+});
+
+test('A prayer choice changes, removes and persists the selected day only; Witr congregation is rejected',async()=>{
+ const app=await boot();
+ assert.match(app.prayer('fajr'),/data-prayer-status="jamaat" aria-pressed="true"/);
+ await app.choose('fajr','onTime');
+ const saved=JSON.parse(app.store.get(key));
+ assert.equal(saved.days[today].prayers.fajr,'onTime');
+ assert.equal(saved.days[today].quran,2);
+ assert.match(app.prayer('fajr'),/data-prayer-status="onTime" aria-pressed="true"/);
+ assert.equal(app.doc.activeElement.id,'pr-fajr');
+ assert.match(app.toast(),/محفوظ ہو گیا/);
+ await app.choose('fajr','');
+ assert.equal(JSON.parse(app.store.get(key)).days[today].prayers.fajr,undefined);
+ const before=app.store.get(key);
+ assert.doesNotMatch(app.prayer('witr'),/data-prayer-status="jamaat"/);
+ await app.choose('witr','jamaat');assert.equal(app.store.get(key),before);
+ await app.click('#app [data-action="prev"]');
+ await app.choose('dhuhr','qada');
+ const both=JSON.parse(app.store.get(key));assert.equal(both.days[yesterday].prayers.dhuhr,'qada');assert.equal(both.days[today].quran,2);
+});
+
+test('Native prayer choice acknowledges durable save before toast, and retains old data if a write fails',async()=>{
+ const app=await boot({native:true});
+ const old=app.nativeBytes(),one=app.choose('fajr','onTime');
+ assert.equal(app.pending.length,1);assert.equal(app.nativeBytes(),old);
+ assert.match(app.prayer('fajr'),/data-prayer-status="onTime" aria-pressed="true"/);
+ assert.equal(app.toast(),undefined);
+ app.finishSave('ok');await one;
+ assert.equal(JSON.parse(app.nativeBytes()).days[today].prayers.fajr,'onTime');
+ assert.match(app.toast(),/محفوظ ہو گیا/);
+ // Fresh context so an old successful toast cannot mask a failed write.
+ const failed=await boot({native:true}),original=failed.nativeBytes(),two=failed.choose('fajr','missed');
+ assert.equal(failed.pending.length,1);failed.finishSave('error');await two;
+ assert.equal(failed.nativeBytes(),original);assert.equal(failed.toast(),undefined);
+ assert.match(failed.doc.querySelector('#record-status').textContent,/تصدیق نہیں ہوئی/);
+ assert.equal(failed.store.size,0);
 });
