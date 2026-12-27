@@ -1,5 +1,5 @@
 'use strict';
-const CACHE='fursan-ul-fajr-v3';
+const CACHE='fursan-ul-fajr-v4';
 const ROOT=self.registration.scope;
 const paths=['index.html','icon.svg','manifest.webmanifest','privacy.html'];
 const urls=new Map(paths.map(p=>[new URL(p,ROOT).href,p]));
