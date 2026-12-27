@@ -34,11 +34,13 @@ Auto-deployment on main requires an existing configured Node.js hosting connecti
 
 Daily prayer states, Quran and dhikr, fasting, custom habits, calendar, 7/30/90-day reports, JSON backup and CSV export. Additional modules: AlAdhan prayer times or manual schedule, foreground reminders, qada balance and daily target, Quran reading plan, ethical reflection, Ramadan tracking, and private mentoring notes.
 
+Optional prayer details: first takbir for congregation, pre-prayer Sunnah/voluntary prayer and post-prayer Sunnah where appropriate. Morning/evening adhkar use the existing habit fields; Witr is separate from obligatory totals. Reports include rolling ranges, Monday-based calendar weeks, calendar months and inclusive custom date ranges up to 3660 days, with full-record and selected-window CSV exports. No numeric spiritual score or punishment for missing entries.
+
 ## Privacy and migration
 
 The frontend, service worker, manifest and storage key are unchanged. Data stays in localStorage on the current browser and origin; changing domain, protocol or port changes the origin. Export a JSON backup before migration and restore on the new origin if needed. The server serves only the public app assets and a health endpoint; no worship records are transmitted to it.
 
-No cloud sync, database, account authentication, shared groups, mentor dashboard, background notifications or adhan playback yet. Prayer-time requests send city/country and calculation preferences to AlAdhan, not worship logs. Verify times with a trusted local timetable. Foreground reminders assume the device clock matches the selected city's time. JSON and CSV exports are unencrypted. Legacy v1 JSON can be imported. Spiritual merit is not calculated.
+No cloud sync, database, account authentication, shared groups, mentor dashboard, background notifications or adhan playback yet. Prayer-time requests send city/country and calculation preferences to AlAdhan, not worship logs. Verify times with a trusted local timetable. Foreground reminders assume the device clock matches the selected city's time. JSON and CSV exports are unencrypted. Legacy v1 JSON can be imported; the new optional prayerDetails fields are additive and older aggregate habits are never inferred as specific prayer details. Keep a backup and use a newer build: older software may discard the new optional fields on import or reload. Spiritual merit is not calculated.
 
 ## Verification
 
